@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Self-Healing Database Dashboard</title>
+    <link rel="stylesheet" href="/static/styles.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div class="dashboard">
+        <header class="header">
+            <div class="header-content">
+                <div class="logo">
+                    <span class="logo-icon">⚕️</span>
+                    <h1>Self-Healing Database</h1>
+                </div>
+                <div class="status-badge" id="global-status">
+                    <span class="status-dot"></span>
+                    <span class="status-text">Loading...</span>
+                </div>
+            </div>
+        </header>
+
+        <main class="main-content">
+            <!-- Health Status Section -->
+            <section class="card health-card">
+                <div class="card-header">
+                    <h2>🩺 Health Status</h2>
+                    <span class="last-check" id="last-check"></span>
+                </div>
+                <div class="health-checks" id="health-checks"></div>
+                <div class="issues-section" id="issues-section" style="display: none;">
+                    <h3>⚠️ Issues Detected</h3>
+                    <ul id="issues-list"></ul>
+                </div>
+            </section>
+
+            <!-- Metrics Section -->
+            <section class="card metrics-card">
+                <div class="card-header">
+                    <h2>📊 Database Metrics</h2>
+                </div>
+                <div class="metrics-grid" id="metrics-grid"></div>
+            </section>
+
+            <!-- Healing Actions Section -->
+            <section class="card healing-card">
+                <div class="card-header">
+                    <h2>🔧 Healing Actions</h2>
+                    <div class="action-buttons">
+                        <button class="btn btn-primary" onclick="triggerHealing('RUN_ANALYZE')">Run Analyze</button>
+                        <button class="btn btn-secondary" onclick="triggerHealing('RUN_VACUUM')">Run Vacuum</button>
+                        <button class="btn btn-success" onclick="createBackup()">Create Backup</button>
+                    </div>
+                </div>
+                <div class="healing-stats" id="healing-stats"></div>
+                <div class="healing-history" id="healing-history">
+                    <h3>Recent Actions</h3>
+                    <div class="history-list" id="history-list"></div>
+                </div>
+            </section>
+
+            <!-- Backup Status Section -->
+            <section class="card backup-card">
+                <div class="card-header">
+                    <h2>💾 Backup Status</h2>
+                </div>
+                <div class="backup-stats" id="backup-stats"></div>
+                <div class="backup-list" id="backup-list"></div>
+            </section>
+
+            <!-- Sample Data Section -->
+            <section class="card data-card">
+                <div class="card-header">
+                    <h2>📝 Sample Data</h2>
+                    <button class="btn btn-primary" onclick="addSampleData()">+ Add Data</button>
+                </div>
+                <div class="data-table-container">
+                    <table class="data-table" id="data-table">
+                        <thead>
+                            <tr><th>ID</th><th>Name</th><th>Value</th><th>Created</th></tr>
+                        </thead>
+                        <tbody id="data-tbody"></tbody>
+                    </table>
+                </div>
+            </section>
+        </main>
+
+        <footer class="footer">
+            <p>Self-Healing Database v1.0 | Auto-refresh: <span id="refresh-countdown">10</span>s</p>
+        </footer>
+    </div>
+
+    <div class="toast-container" id="toast-container"></div>
+
+    <script>
+        const API_BASE = '';
+        let refreshInterval;
+        let countdownInterval;
+        let countdown = 10;
+
+        async function fetchAPI(endpoint) {
+            try {
+                const res = await fetch(API_BASE + endpoint);
+                return await res.json();
+            } catch (e) {
+                console.error('API Error:', e);
+                return null;
+            }
+        }
+
+        async function postAPI(endpoint, data = {}) {
+            try {
+                const res = await fetch(API_BASE + endpoint, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(data)
+                });
+                return await res.json();
+            } catch (e) {
+                console.error('API Error:', e);
+                return null;
+            }
+        }
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            toast.className = `toast toast-${type}`;
+            toast.textContent = message;
+            container.appendChild(toast);
+            setTimeout(() => toast.remove(), 3000);
+        }
+
+        async function updateStatus() {
+            const data = await fetchAPI('/api/status');
+            if (!data) return;
+
+            const badge = document.getElementById('global-status');
+            badge.className = `status-badge status-${data.status}`;
+            badge.querySelector('.status-text').textContent = data.status.toUpperCase();
+
+            const lastCheck = document.getElementById('last-check');
+            lastCheck.textContent = data.timestamp ? `Last check: ${new Date(data.timestamp).toLocaleTimeString()}` : '';
+
+            const checksContainer = document.getElementById('health-checks');
+            checksContainer.innerHTML = data.checks.map(check => `
+                <div class="health-check ${check.passed ? 'passed' : 'failed'}">
+                    <span class="check-icon">${check.passed ? '✅' : '❌'}</span>
+                    <span class="check-name">${check.name}</span>
+                    <span class="check-message">${check.message}</span>
+                </div>
+            `).join('');
+
+            const issuesSection = document.getElementById('issues-section');
+            const issuesList = document.getElementById('issues-list');
+            if (data.issues && data.issues.length > 0) {
+                issuesSection.style.display = 'block';
+                issuesList.innerHTML = data.issues.map(i => `<li>${i}</li>`).join('');
+            } else {
+                issuesSection.style.display = 'none';
+            }
+        }
+
+        async function updateMetrics() {
+            const data = await fetchAPI('/api/metrics');
+            if (!data) return;
+
+            const grid = document.getElementById('metrics-grid');
+            grid.innerHTML = `
+                <div class="metric-item"><span class="metric-value">${data.total_queries || 0}</span><span class="metric-label">Total Queries</span></div>
+                <div class="metric-item"><span class="metric-value">${(data.success_rate || 100).toFixed(1)}%</span><span class="metric-label">Success Rate</span></div>
+                <div class="metric-item"><span class="metric-value">${(data.avg_query_time_ms || 0).toFixed(2)}ms</span><span class="metric-label">Avg Latency</span></div>
+                <div class="metric-item"><span class="metric-value">${formatBytes(data.database_size_bytes || 0)}</span><span class="metric-label">DB Size</span></div>
+                <div class="metric-item"><span class="metric-value">${data.table_count || 0}</span><span class="metric-label">Tables</span></div>
+                <div class="metric-item"><span class="metric-value">${data.connection_errors || 0}</span><span class="metric-label">Conn Errors</span></div>
+            `;
+        }
+
+        async function updateHealing() {
+            const data = await fetchAPI('/api/healing/history');
+            if (!data) return;
+
+            const stats = data.stats;
+            document.getElementById('healing-stats').innerHTML = `
+                <div class="stat"><span class="stat-value">${stats.total_actions}</span><span class="stat-label">Total</span></div>
+                <div class="stat"><span class="stat-value">${stats.successful_actions}</span><span class="stat-label">Success</span></div>
+                <div class="stat"><span class="stat-value">${stats.actions_this_hour}</span><span class="stat-label">This Hour</span></div>
+            `;
+
+            const historyList = document.getElementById('history-list');
+            historyList.innerHTML = (data.history || []).slice(0, 10).map(h => `
+                <div class="history-item ${h.success ? 'success' : 'failed'}">
+                    <span class="history-icon">${h.success ? '✅' : '❌'}</span>
+                    <span class="history-action">${h.action}</span>
+                    <span class="history-message">${h.message}</span>
+                    <span class="history-time">${new Date(h.timestamp).toLocaleTimeString()}</span>
+                </div>
+            `).join('') || '<p class="no-data">No healing actions yet</p>';
+        }
+
+        async function updateBackups() {
+            const data = await fetchAPI('/api/backup/list');
+            if (!data) return;
+
+            const stats = data.stats;
+            document.getElementById('backup-stats').innerHTML = `
+                <div class="stat"><span class="stat-value">${stats.backup_count}</span><span class="stat-label">Total Backups</span></div>
+                <div class="stat"><span class="stat-value">${stats.total_size_mb} MB</span><span class="stat-label">Total Size</span></div>
+            `;
+
+            const list = document.getElementById('backup-list');
+            list.innerHTML = (data.backups || []).slice(0, 5).map(b => `
+                <div class="backup-item">
+                    <span class="backup-name">${b.filename}</span>
+                    <span class="backup-size">${formatBytes(b.size_bytes)}</span>
+                    <span class="backup-time">${new Date(b.timestamp).toLocaleString()}</span>
+                </div>
+            `).join('') || '<p class="no-data">No backups yet</p>';
+        }
+
+        async function updateSampleData() {
+            const data = await fetchAPI('/api/data/samples');
+            if (!data) return;
+
+            const tbody = document.getElementById('data-tbody');
+            tbody.innerHTML = (data || []).slice(0, 20).map(row => `
+                <tr>
+                    <td>${row.id}</td>
+                    <td>${row.name}</td>
+                    <td>${row.value}</td>
+                    <td>${new Date(row.created_at).toLocaleString()}</td>
+                </tr>
+            `).join('') || '<tr><td colspan="4" class="no-data">No data</td></tr>';
+        }
+
+        async function triggerHealing(action) {
+            showToast(`Triggering ${action}...`, 'info');
+            const result = await postAPI('/api/healing/trigger', { action });
+            if (result && result.success) {
+                showToast(`${action} completed successfully!`, 'success');
+            } else {
+                showToast(`${action} failed: ${result?.message || 'Unknown error'}`, 'error');
+            }
+            await updateAll();
+        }
+
+        async function createBackup() {
+            showToast('Creating backup...', 'info');
+            const result = await postAPI('/api/backup/create', { label: 'manual' });
+            if (result && result.success) {
+                showToast(`Backup created: ${result.filename}`, 'success');
+            } else {
+                showToast('Backup failed!', 'error');
+            }
+            await updateBackups();
+        }
+
+        async function addSampleData() {
+            const name = prompt('Enter name:');
+            const value = prompt('Enter value:');
+            if (name && value) {
+                const result = await postAPI('/api/data/samples', { name, value });
+                if (result && result.success) {
+                    showToast('Data added successfully!', 'success');
+                    await updateSampleData();
+                }
+            }
+        }
+
+        function formatBytes(bytes) {
+            if (bytes < 1024) return bytes + ' B';
+            if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+            return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+        }
+
+        async function updateAll() {
+            await Promise.all([
+                updateStatus(),
+                updateMetrics(),
+                updateHealing(),
+                updateBackups(),
+                updateSampleData()
+            ]);
+        }
+
+        function startRefresh() {
+            updateAll();
+            refreshInterval = setInterval(updateAll, 10000);
+            
+            countdownInterval = setInterval(() => {
+                countdown--;
+                if (countdown <= 0) countdown = 10;
+                document.getElementById('refresh-countdown').textContent = countdown;
+            }, 1000);
+        }
+
+        document.addEventListener('DOMContentLoaded', startRefresh);
+    </script>
+</body>
+</html>
